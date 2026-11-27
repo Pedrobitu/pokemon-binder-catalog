@@ -1,8 +1,8 @@
 # Relatório de cobertura do catálogo
 
-Gerado em 2026-11-15T09:01:42.051Z · dados baixados em 2026-11-15T09:01:05.443Z · `catalog.db` com 18.9 MB
+Gerado em 2026-11-27T03:59:26.059Z · dados baixados em 2026-11-27T03:58:59.341Z · `catalog.db` com 19.4 MB
 
-Fontes: TCGdex (api.tcgdex.net) + PokéAPI (github.com/PokeAPI/pokeapi). Séries excluídas: 15 coleções do TCG Pocket (digital).
+Fontes: TCGdex (api.tcgdex.net) + PokéAPI (github.com/PokeAPI/pokeapi) + produtos do TCGplayer (tcgcsv.com). Séries excluídas: 15 coleções do TCG Pocket (digital).
 
 ## Resumo
 
@@ -248,4 +248,4 @@ Valores brutos sem mapeamento: nenhum.
 | card_lang | 48.777 |
 | card_variant | 51.479 |
 
-Arquivo: 18.9 MB.
+Arquivo: 19.4 MB.
