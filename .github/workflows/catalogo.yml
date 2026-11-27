@@ -50,9 +50,18 @@ jobs:
           SITE="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
           node src/fetchPublished.ts --url "$SITE" --keep-gz dist/anterior
 
+      # Produtos lacrados (tcgcsv.com): os grupos já baixados passam de uma execução para a outra,
+      # e src/fetchProducts.ts só baixa de novo os que mudaram (poucas dezenas por dia, não ~600)
+      - name: Produtos já baixados
+        uses: actions/cache@v6
+        with:
+          path: raw/tcgcsv
+          key: tcgcsv-${{ github.run_id }}
+          restore-keys: tcgcsv-
+
       # A TCGdex às vezes fica instável por alguns minutos (HTTP 503 em 16/11/2026). Cada pedido já
       # tenta por ~1 min; se ainda assim falhar, a montagem inteira é refeita até 3 vezes, 10 min depois.
-      - name: Montar (TCGdex + PokéAPI)
+      - name: Montar (TCGdex + PokéAPI + produtos do tcgcsv)
         run: |
           for TENTATIVA in 1 2 3; do
             if npm run all; then exit 0; fi

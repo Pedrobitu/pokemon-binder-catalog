@@ -17,6 +17,13 @@ export const EXCLUDED_SERIES = new Set(['tcgp'])
 export const TCGDEX_GRAPHQL = 'https://api.tcgdex.net/v2/graphql'
 export const TCGDEX_REST = 'https://api.tcgdex.net/v2'
 
+/**
+ * Produtos lacrados: catálogo do TCGplayer espelhado pelo tcgcsv.com (sem chave, atualizado todo dia).
+ * Categorias do TCGplayer: 3 = Pokémon (internacional), 85 = Pokémon Japan.
+ */
+export const TCGCSV_BASE = 'https://tcgcsv.com/tcgplayer'
+export const TCGCSV_CATEGORIES: Record<Region, number> = { intl: 3, ja: 85 }
+
 export const POKEAPI_CSV_BASE = 'https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/'
 export const POKEAPI_CSV_FILES = [
   'pokemon_species',

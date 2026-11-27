@@ -3,6 +3,7 @@
  * Também grava dist/build-diagnostics.json com tudo que não pôde ser normalizado,
  * para o relatório de cobertura.
  */
+import { existsSync } from 'node:fs'
 import { readFile, rename, rm, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -20,7 +21,9 @@ import {
   type Form,
 } from './normalize/fields.ts'
 import { normalizeRarity, RARITIES, UNKNOWN_RARITY, type Rarity } from './normalize/rarity.ts'
+import { PRODUCT_KINDS, productKind } from './normalize/products.ts'
 import { buildVariants } from './normalize/variants.ts'
+import type { GroupProducts, ProductMapping } from './fetchProducts.ts'
 import { SCHEMA_SQL } from './schema.ts'
 import type { RawCard, RawSet } from './tcgdex-types.ts'
 
@@ -60,6 +63,7 @@ const diag = {
   dexMismatch: [] as { id: string; name: string; tcgdex: number; byName: number }[],
   jaNamesNotMatching: [] as { id: string; name: string; dex: number }[],
   overrides: { applied: 0, unknownIds: [] as string[] },
+  products: { source: 'none' as 'tcgcsv' | 'published' | 'none', sets: 0, total: 0, byKind: tally() },
 }
 
 // ---------- leitura dos dados brutos ----------
@@ -98,6 +102,7 @@ const insert = {
   cardType: db.prepare('INSERT INTO card_type VALUES (?, ?, ?)'),
   cardLang: db.prepare('INSERT INTO card_lang VALUES (?, ?, ?, ?)'),
   variant: db.prepare('INSERT INTO card_variant VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  product: db.prepare('INSERT OR IGNORE INTO product VALUES (?, ?, ?, ?, ?, ?)'),
 }
 
 // ---------- Pokédex ----------
@@ -373,6 +378,47 @@ for (const key of [...Object.keys(overrides.dex), ...Object.keys(overrides.rarit
   if (!knownCardIds.has(key)) diag.overrides.unknownIds.push(key)
 }
 
+// ---------- produtos lacrados ----------
+// Do tcgcsv (src/fetchProducts.ts). Sem nenhum download (tcgcsv fora do ar e sem cache), reaproveita
+// os produtos do catálogo publicado, para uma falha lá não apagar os produtos dos apps.
+const productsDir = resolve(PATHS.raw, 'tcgcsv')
+const mappingPath = resolve(productsDir, 'mapping.json')
+const publishedPath = resolve(PATHS.dist, 'published.db')
+const productRows: { id: string; setId: string; name: string; image: string | null }[] = []
+if (existsSync(mappingPath)) {
+  diag.products.source = 'tcgcsv'
+  for (const m of await readJson<ProductMapping[]>(mappingPath)) {
+    const file = resolve(productsDir, 'products', `${m.groupId}.json`)
+    if (!sets.has(m.setId) || !existsSync(file)) continue
+    const group = await readJson<GroupProducts>(file)
+    for (const pr of group.products) productRows.push({ id: `tcgplayer:${pr.id}`, setId: m.setId, name: pr.name, image: pr.image })
+  }
+} else if (existsSync(publishedPath)) {
+  const pub = new DatabaseSync(publishedPath, { readOnly: true })
+  const hasTable = pub.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product'").get()
+  if (hasTable) {
+    diag.products.source = 'published'
+    for (const r of pub.prepare('SELECT id, set_id, name, image_url FROM product').all() as Record<string, string | null>[]) {
+      if (sets.has(r.set_id!)) productRows.push({ id: r.id!, setId: r.set_id!, name: r.name!, image: r.image_url ?? null })
+    }
+  }
+  pub.close()
+}
+const productsBySet = new Map<string, typeof productRows>()
+for (const pr of productRows) productsBySet.set(pr.setId, [...(productsBySet.get(pr.setId) ?? []), pr])
+const kindOrder = new Map(PRODUCT_KINDS.map((k, i) => [k, i]))
+for (const [setId, list] of productsBySet) {
+  const ranked = list
+    .map((pr) => ({ ...pr, kind: productKind(pr.name) }))
+    .sort((a, b) => kindOrder.get(a.kind)! - kindOrder.get(b.kind)! || a.name.localeCompare(b.name, 'en') || a.id.localeCompare(b.id))
+  ranked.forEach((pr, i) => {
+    insert.product.run(pr.id, setId, pr.name, pr.kind, pr.image, i)
+    bump(diag.products.byKind, pr.kind)
+  })
+  diag.products.total += ranked.length
+}
+diag.products.sets = productsBySet.size
+
 // ---------- metadados ----------
 const builtAt = new Date().toISOString()
 // Calculado antes de gravar o meta, que fica de fora (lib/contentHash.ts)
@@ -382,10 +428,10 @@ const metaRows: Record<string, string> = {
   built_at: builtAt,
   fetched_at: fetchManifest.fetchedAt,
   content_hash: dataHash,
-  sources: 'TCGdex (api.tcgdex.net) + PokéAPI (github.com/PokeAPI/pokeapi)',
+  sources: 'TCGdex (api.tcgdex.net) + PokéAPI (github.com/PokeAPI/pokeapi) + produtos do TCGplayer (tcgcsv.com)',
   langs: JSON.stringify(REGION_LANGS),
   max_dex: String(maxDex),
-  counts: JSON.stringify({ sets: sets.size, ...counts }),
+  counts: JSON.stringify({ sets: sets.size, ...counts, products: diag.products.total }),
   image_suffixes: JSON.stringify({ grid: '/low.webp', detail: '/high.webp' }),
 }
 for (const [k, v] of Object.entries(metaRows)) insert.meta.run(k, v)
@@ -407,6 +453,7 @@ await writeFileAtomic(
       unmappedType: toObj(diag.unmappedType),
       unmappedCategory: toObj(diag.unmappedCategory),
       unmappedStage: toObj(diag.unmappedStage),
+      products: { ...diag.products, byKind: toObj(diag.products.byKind) },
     },
     null,
     2,
@@ -421,5 +468,6 @@ console.log(
   `Pokédex: ${diag.inferredDex.length} inferidas pelo nome, ${diag.missingDex.length} sem número, ` +
     `${diag.fractionalDex.length} fracionadas, ${diag.outOfRangeDex.length} fora da faixa 1–${maxDex}`,
 )
+console.log(`Produtos lacrados: ${diag.products.total} em ${diag.products.sets} coleções (fonte: ${diag.products.source})`)
 const unmapped = [diag.unmappedRarity, diag.unmappedType, diag.unmappedCategory, diag.unmappedStage].reduce((n, m) => n + m.size, 0)
 console.log(`Valores sem normalização: ${unmapped} (ver dist/build-diagnostics.json)`)

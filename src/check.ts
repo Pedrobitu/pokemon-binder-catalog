@@ -37,6 +37,8 @@ const LIMITS = {
   removedIds: 20,
   /** Divergências novas entre o número da Pokédex da TCGdex e o nome da carta. */
   newDexMismatches: 20,
+  /** Produtos lacrados que sumiram, em % dos publicados: o tcgcsv veio pela metade? */
+  productDropPct: 20,
 }
 
 const { values: args } = parseArgs({
@@ -77,6 +79,8 @@ interface Snapshot {
   /** "carta|idioma" → tem imagem */
   cardLangs: Map<string, boolean>
   species: number
+  /** produto lacrado → { coleção, nome } (vazio em catálogos anteriores à tabela product) */
+  products: Map<string, { setId: string; name: string }>
 }
 
 type Row = Record<string, any>
@@ -125,9 +129,13 @@ function load(path: string): Snapshot {
   }
   const variants = new Map(all('SELECT id, card_id FROM card_variant').map((r) => [r.id as string, r.card_id as string]))
   const species = Number(all('SELECT count(*) AS n FROM species')[0]?.n ?? 0)
+  const hasProducts = all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product'").length > 0
+  const products = new Map(
+    hasProducts ? all('SELECT id, set_id, name FROM product').map((r) => [r.id as string, { setId: r.set_id as string, name: r.name as string }]) : [],
+  )
   const hash = contentHash(db)
   db.close()
-  return { meta, hash, sets, cards, variants, cardLangs, species }
+  return { meta, hash, sets, cards, variants, cardLangs, species, products }
 }
 
 const langStats = (s: Snapshot) => {
@@ -193,6 +201,8 @@ const diff = {
   langsGained: new Map<string, number>(),
   langsLost: new Map<string, number>(),
   newDexMismatches: [] as { id: string; name: string; tcgdex: number; byName: number }[],
+  addedProducts: [] as { id: string; setId: string; name: string }[],
+  removedProducts: [] as { id: string; setId: string; name: string }[],
 }
 
 if (!prev) {
@@ -255,6 +265,19 @@ if (!prev) {
     }
   }
   if (cur.species < prev.species) problems.push(`A Pokédex diminuiu: ${prev.species} → ${cur.species} espécies.`)
+
+  // Produtos lacrados (tcgcsv): os que chegaram e os que sumiram
+  for (const [id, pr] of cur.products) if (!prev.products.has(id)) diff.addedProducts.push({ id, ...pr })
+  for (const [id, pr] of prev.products) if (!cur.products.has(id)) diff.removedProducts.push({ id, ...pr })
+  if (prev.products.size && share(diff.removedProducts.length, prev.products.size) > LIMITS.productDropPct) {
+    const msg =
+      `Sumiram ${n(diff.removedProducts.length)} dos ${n(prev.products.size)} produtos lacrados (${pct(share(diff.removedProducts.length, prev.products.size))}); ` +
+      `o limite é ${pct(LIMITS.productDropPct)}. O tcgcsv veio pela metade?`
+    if (args['allow-removals']) warnings.push(`${msg} Aceito com --allow-removals.`)
+    else problems.push(msg)
+  } else if (diff.removedProducts.length) {
+    warnings.push(`Sumiram ${n(diff.removedProducts.length)} produtos lacrados (lista abaixo). Quem marcou algum como comprado continua com o registro.`)
+  }
 
   const removalNote = 'Se a remoção for proposital (ex.: coleção excluída no `overrides.json`), rode com --allow-removals.'
   if (diff.removedSets.length) {
@@ -328,6 +351,7 @@ const summaryRows: [string, number, number][] = [
   ['Variantes', prev?.variants.size ?? 0, cur.variants.size],
   ...LANGS.map((lang): [string, number, number] => [`Cartas com imagem (${lang})`, imagesOf(prev, lang), imagesOf(cur, lang)]),
   ['Espécies na Pokédex', prev?.species ?? 0, cur.species],
+  ['Produtos lacrados', prev?.products.size ?? 0, cur.products.size],
 ]
 out.push(
   prev
@@ -451,6 +475,16 @@ if (prev) {
       ),
     )
   }
+  const productList = (list: typeof diff.addedProducts) =>
+    table(
+      ['Coleção', 'Produto'],
+      list
+        .sort((a, b) => a.setId.localeCompare(b.setId) || a.name.localeCompare(b.name))
+        .slice(0, LIST_MAX)
+        .map((pr) => [setName(cur, pr.setId), pr.name]),
+    ) + more(list.length)
+  if (diff.addedProducts.length) out.push('', `## Produtos lacrados novos (${n(diff.addedProducts.length)})`, '', productList(diff.addedProducts))
+  if (diff.removedProducts.length) out.push('', `## Produtos lacrados que sumiram (${n(diff.removedProducts.length)})`, '', productList(diff.removedProducts))
   if (diff.addedCards.length && !diff.addedSets.length && !diff.grownSets.length) {
     out.push('', `## Cartas novas (${n(diff.addedCards.length)})`, '', diff.addedCards.slice(0, LIST_MAX).map((c) => `\`${c.id}\` ${c.name}`).join(', ') + more(diff.addedCards.length))
   }
@@ -475,6 +509,9 @@ const result = {
     removedSets: diff.removedSets.map((s) => s.id),
     removedCards: diff.removedCards.length,
     removedVariants: diff.removedVariants.length,
+    products: cur.products.size,
+    addedProducts: diff.addedProducts.length,
+    removedProducts: diff.removedProducts.length,
   },
 }
 await writeFileAtomic(resolve(args.result!), JSON.stringify(result, null, 2) + '\n')

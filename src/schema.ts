@@ -8,6 +8,9 @@
  * O prefixo de região é necessário porque a TCGdex reutiliza IDs (ex.: neo1 existe no inglês e no japonês).
  *
  * Imagens: `image_url` é a base da TCGdex; o app acrescenta "/low.webp" (grade) ou "/high.webp" (detalhe).
+ *
+ * Produtos lacrados (`product`): do catálogo do TCGplayer, via tcgcsv.com (src/fetchProducts.ts).
+ * Tabela acrescentada em 27/11/2026 sem mudar o schema_version: apps antigos simplesmente a ignoram.
  */
 export const SCHEMA_SQL = `
 CREATE TABLE meta (
@@ -114,7 +117,18 @@ CREATE TABLE card_variant (
   sort_order INTEGER NOT NULL
 );
 
+-- ===== Produtos lacrados (TCGplayer via tcgcsv.com) =====
+CREATE TABLE product (
+  id         TEXT PRIMARY KEY,           -- tcgplayer:654136
+  set_id     TEXT NOT NULL REFERENCES card_set,
+  name       TEXT NOT NULL,              -- em inglês, como o TCGplayer lista
+  kind       TEXT NOT NULL,              -- normalize/products.ts: booster-box | etb | booster-bundle | booster-pack | ...
+  image_url  TEXT,                       -- miniatura do TCGplayer (200 px)
+  sort_order INTEGER NOT NULL            -- pelo tipo e pelo nome, dentro da coleção
+);
+
 CREATE INDEX card_set_idx        ON card (set_id, sort_number, local_number);
+CREATE INDEX product_set_idx     ON product (set_id, sort_order);
 CREATE INDEX card_primary_dex    ON card (primary_dex);
 CREATE INDEX card_rarity_idx     ON card (rarity);
 CREATE INDEX card_dex_number_idx ON card_dex (dex_number);

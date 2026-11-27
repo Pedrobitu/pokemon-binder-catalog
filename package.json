@@ -9,13 +9,14 @@
   },
   "scripts": {
     "fetch": "node src/fetch.ts",
+    "fetch-products": "node src/fetchProducts.ts",
     "build": "node src/build.ts",
     "report": "node src/report.ts",
     "fetch-published": "node src/fetchPublished.ts",
     "check": "node src/check.ts",
     "package": "node src/package.ts",
     "serve": "node src/serve.ts",
-    "all": "node src/fetch.ts && node src/build.ts && node src/report.ts",
+    "all": "node src/fetch.ts && node src/fetchProducts.ts && node src/build.ts && node src/report.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
